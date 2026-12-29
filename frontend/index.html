@@ -1,0 +1,1689 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KernelScope — CPU Scheduler Profiler & Benchmark Suite</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"IBM Plex Sans"', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['"IBM Plex Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    :root {
+      --bg: #f6f6f3;
+      --surface: #ffffff;
+      --surface-subtle: #fafaf8;
+      --border: #e4e4df;
+      --border-strong: #cfcfc8;
+      --ink: #18181b;
+      --ink-muted: #52525b;
+      --ink-subtle: #71717a;
+      --accent: #18181b;
+      --accent-fg: #ffffff;
+      --signal: #0f766e;
+      --danger: #b91c1c;
+      --warn: #b45309;
+    }
+    html.dark {
+      --bg: #111110;
+      --surface: #181816;
+      --surface-subtle: #1f1f1c;
+      --border: #2c2c28;
+      --border-strong: #3f3f39;
+      --ink: #f4f4f1;
+      --ink-muted: #b4b4ad;
+      --ink-subtle: #8b8b84;
+      --accent: #f4f4f1;
+      --accent-fg: #111110;
+      --signal: #2dd4bf;
+      --danger: #f87171;
+      --warn: #fbbf24;
+    }
+    html, body {
+      background-color: var(--bg);
+      color: var(--ink);
+      font-family: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .panel {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+    }
+    .panel-subtle {
+      background-color: var(--surface-subtle);
+      border: 1px solid var(--border);
+    }
+    .divider-b { border-bottom: 1px solid var(--border); }
+    .divider-r { border-right: 1px solid var(--border); }
+    .divider-t { border-top: 1px solid var(--border); }
+    .muted { color: var(--ink-muted); }
+    .subtle { color: var(--ink-subtle); }
+    .mono {
+      font-family: 'IBM Plex Mono', ui-monospace, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .btn-primary {
+      background-color: var(--accent);
+      color: var(--accent-fg);
+    }
+    .btn-primary:hover { opacity: 0.88; }
+    .btn-ghost {
+      border: 1px solid var(--border);
+      background-color: var(--surface);
+      color: var(--ink);
+    }
+    .btn-ghost:hover {
+      background-color: var(--surface-subtle);
+      border-color: var(--border-strong);
+    }
+    .nav-item {
+      color: var(--ink-muted);
+      border-left: 2px solid transparent;
+    }
+    .nav-item:hover {
+      color: var(--ink);
+      background-color: var(--surface-subtle);
+    }
+    .nav-item.active {
+      color: var(--ink);
+      background-color: var(--surface-subtle);
+      border-left-color: var(--ink);
+      font-weight: 600;
+    }
+    .input-clean {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--ink);
+    }
+    .input-clean:focus {
+      outline: none;
+      border-color: var(--border-strong);
+    }
+    .gantt-bar {
+      transition: opacity 0.14s ease, filter 0.14s ease;
+    }
+    .gantt-bar:hover { filter: brightness(0.94); z-index: 15; }
+    .gantt-dim { opacity: 0.22 !important; }
+    .hatch-cs {
+      background-image: repeating-linear-gradient(
+        -45deg,
+        rgba(113, 113, 122, 0.26),
+        rgba(113, 113, 122, 0.26) 3px,
+        transparent 3px,
+        transparent 6px
+      );
+    }
+    .hatch-idle {
+      background-image: repeating-linear-gradient(
+        45deg,
+        rgba(113, 113, 122, 0.10),
+        rgba(113, 113, 122, 0.10) 4px,
+        transparent 4px,
+        transparent 8px
+      );
+    }
+    .scroll-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+    .scroll-thin::-webkit-scrollbar-track { background: transparent; }
+    .scroll-thin::-webkit-scrollbar-thumb { background: rgba(113, 113, 122, 0.35); border-radius: 3px; }
+    input[type="range"] {
+      accent-color: var(--ink);
+    }
+    @media (max-width: 1023px) {
+      .nav-item.active {
+        border-left-color: transparent;
+        border-bottom: 2px solid var(--ink);
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col lg:flex-row">
+  <!-- Floating Tooltip -->
+  <div id="tooltip" class="fixed z-50 pointer-events-none hidden panel shadow-lg px-2.5 py-1.5 text-[11px] rounded"></div>
+  <!-- Toast Container -->
+  <div id="toastStack" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2"></div>
+  <!-- Save Run Modal -->
+  <div id="saveModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/40 p-4">
+    <div class="panel rounded-md w-full max-w-md p-5 shadow-xl">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-sm font-semibold">Save Benchmark Run</h3>
+        <button id="closeSaveModal" class="p-1 subtle hover:text-inherit rounded"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <form id="saveRunForm" class="space-y-3">
+        <div>
+          <label class="block text-xs muted mb-1">Run Label</label>
+          <input id="saveRunLabel" type="text" maxlength="60" placeholder="e.g. Convoy test with aging enabled" required class="input-clean w-full px-3 py-2 text-xs rounded" />
+        </div>
+        <div class="text-[11px] subtle mono">
+          Stores current process queue, scheduler settings, and all 4 algorithm metrics.
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" id="cancelSaveModal" class="btn-ghost px-3 py-1.5 rounded text-xs font-medium">Cancel</button>
+          <button type="submit" class="btn-primary px-3 py-1.5 rounded text-xs font-medium">Save Run</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Left Navigation Sidebar (desktop) / Top Strip (mobile) -->
+  <aside class="lg:w-56 lg:min-h-screen panel divider-r flex flex-col shrink-0 sticky top-0 z-30">
+    <div class="h-14 px-4 flex items-center justify-between divider-b">
+      <div class="flex items-center gap-2 min-w-0">
+        <div class="w-6 h-6 rounded-sm btn-primary flex items-center justify-center shrink-0">
+          <i data-lucide="activity" class="w-3.5 h-3.5"></i>
+        </div>
+        <span class="text-sm font-semibold tracking-tight truncate">KernelScope</span>
+      </div>
+      <button id="themeToggle" title="Toggle theme" class="p-1.5 rounded btn-ghost lg:hidden">
+        <i data-lucide="moon" class="w-3.5 h-3.5 dark:hidden"></i>
+        <i data-lucide="sun" class="w-3.5 h-3.5 hidden dark:block"></i>
+      </button>
+    </div>
+
+    <nav class="flex lg:flex-col overflow-x-auto lg:overflow-x-visible px-2 py-2 lg:py-3 gap-0.5 scroll-thin" id="sidebarNav">
+      <button data-view="overview" class="nav-item active flex items-center gap-2.5 px-3 py-2 text-xs whitespace-nowrap rounded-sm text-left transition-colors">
+        <i data-lucide="layout-dashboard" class="w-3.5 h-3.5 shrink-0"></i> Overview
+      </button>
+      <button data-view="studio" class="nav-item flex items-center gap-2.5 px-3 py-2 text-xs whitespace-nowrap rounded-sm text-left transition-colors">
+        <i data-lucide="gantt-chart" class="w-3.5 h-3.5 shrink-0"></i> Gantt Studio
+      </button>
+      <button data-view="sandbox" class="nav-item flex items-center gap-2.5 px-3 py-2 text-xs whitespace-nowrap rounded-sm text-left transition-colors">
+        <i data-lucide="layers" class="w-3.5 h-3.5 shrink-0"></i> App Sandbox
+      </button>
+      <button data-view="quantum" class="nav-item flex items-center gap-2.5 px-3 py-2 text-xs whitespace-nowrap rounded-sm text-left transition-colors">
+        <i data-lucide="bar-chart-3" class="w-3.5 h-3.5 shrink-0"></i> Quantum Lab
+      </button>
+      <button data-view="history" class="nav-item flex items-center gap-2.5 px-3 py-2 text-xs whitespace-nowrap rounded-sm text-left transition-colors">
+        <i data-lucide="history" class="w-3.5 h-3.5 shrink-0"></i> Run History
+        <span id="historyBadge" class="ml-auto mono text-[10px] subtle">0</span>
+      </button>
+      <button data-view="reference" class="nav-item flex items-center gap-2.5 px-3 py-2 text-xs whitespace-nowrap rounded-sm text-left transition-colors">
+        <i data-lucide="book-open" class="w-3.5 h-3.5 shrink-0"></i> Reference
+      </button>
+    </nav>
+
+    <div class="hidden lg:flex flex-col mt-auto p-3 divider-t gap-2">
+      <div class="flex items-center justify-between text-[11px]">
+        <span class="subtle">Engine</span>
+        <span id="engineStatus" class="mono font-medium flex items-center gap-1.5">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-600"></span> Local
+        </span>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <button id="themeToggleDesktop" class="btn-ghost flex-1 py-1.5 rounded text-[11px] font-medium flex items-center justify-center gap-1.5">
+          <i data-lucide="moon" class="w-3 h-3 dark:hidden"></i>
+          <i data-lucide="sun" class="w-3 h-3 hidden dark:block"></i>
+          <span class="dark:hidden">Dark Mode</span>
+          <span class="hidden dark:inline">Light Mode</span>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Main Content Area -->
+  <div class="flex-1 flex flex-col min-w-0">
+    <!-- Top Utility Bar -->
+    <header class="h-14 px-4 sm:px-6 panel divider-b flex items-center justify-between gap-3 sticky top-0 z-20">
+      <div class="min-w-0">
+        <h1 id="pageTitle" class="text-sm font-semibold truncate">Overview</h1>
+        <p id="pageSubtitle" class="text-[11px] subtle truncate hidden sm:block">CPU scheduling benchmarks across FCFS, SJF/SRTF, Round Robin, and Priority.</p>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <select id="presetSelect" aria-label="Load workload preset" class="input-clean text-xs px-2.5 py-1.5 rounded font-medium">
+          <option value="balanced">Balanced Batch</option>
+          <option value="convoy">Convoy Effect</option>
+          <option value="starvation">Priority Starvation</option>
+          <option value="interactive">Interactive Mix</option>
+          <option value="heavy">Heavy Contention (8)</option>
+        </select>
+        <button id="openSaveBtn" class="btn-ghost px-2.5 py-1.5 rounded text-xs font-medium inline-flex items-center gap-1.5">
+          <i data-lucide="bookmark-plus" class="w-3.5 h-3.5"></i>
+          <span class="hidden sm:inline">Save Run</span>
+        </button>
+        <button id="exportCsvBtn" class="btn-ghost px-2.5 py-1.5 rounded text-xs font-medium inline-flex items-center gap-1.5">
+          <i data-lucide="download" class="w-3.5 h-3.5"></i>
+          <span class="hidden sm:inline">CSV</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- View Container -->
+    <main class="flex-1 px-4 sm:px-6 py-5 max-w-[1380px] w-full mx-auto">
+      <!-- ==================== VIEW: OVERVIEW ==================== -->
+      <section id="view-overview" class="view-section space-y-5">
+        <div id="overviewKpis" class="grid grid-cols-2 lg:grid-cols-4 gap-3"></div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div class="lg:col-span-8 panel rounded-md p-4">
+            <div class="flex items-center justify-between mb-3">
+              <div>
+                <h2 class="text-xs font-semibold uppercase tracking-wider muted">Current Workload Scorecard</h2>
+                <p class="text-[11px] subtle mt-0.5">Comparing active configuration across all four scheduling policies.</p>
+              </div>
+              <button data-goto="studio" class="btn-ghost px-2.5 py-1 rounded text-[11px] font-medium">Open Gantt Studio →</button>
+            </div>
+            <div class="overflow-x-auto scroll-thin">
+              <table class="w-full text-xs">
+                <thead class="divider-b text-[10px] uppercase tracking-wider subtle">
+                  <tr>
+                    <th class="text-left py-2 pr-2">Algorithm</th>
+                    <th class="text-right py-2 px-2">Avg WT</th>
+                    <th class="text-right py-2 px-2">Avg TAT</th>
+                    <th class="text-right py-2 px-2">Avg RT</th>
+                    <th class="text-right py-2 px-2">CPU Util</th>
+                    <th class="text-right py-2 px-2">Throughput</th>
+                    <th class="text-right py-2 pl-2">Ctx Sw</th>
+                  </tr>
+                </thead>
+                <tbody id="overviewScorecardBody" class="mono"></tbody>
+              </table>
+            </div>
+            <div id="overviewVerdict" class="mt-3 pt-3 divider-t text-xs muted"></div>
+          </div>
+
+          <div class="lg:col-span-4 panel rounded-md p-4 flex flex-col">
+            <h2 class="text-xs font-semibold uppercase tracking-wider muted mb-3">Quick Scenarios</h2>
+            <div class="space-y-2 flex-1">
+              <button data-quick-preset="convoy" class="w-full text-left panel-subtle rounded p-2.5 hover:border-stone-400 transition-colors">
+                <div class="text-xs font-semibold">Demonstrate Convoy Effect</div>
+                <div class="text-[11px] subtle mt-0.5">One long job stalls four short arrivals under FCFS.</div>
+              </button>
+              <button data-quick-preset="starvation" class="w-full text-left panel-subtle rounded p-2.5 hover:border-stone-400 transition-colors">
+                <div class="text-xs font-semibold">Trigger Priority Starvation</div>
+                <div class="text-[11px] subtle mt-0.5">Low-priority process P1 waits indefinitely without aging.</div>
+              </button>
+              <button data-quick-aging="true" class="w-full text-left panel-subtle rounded p-2.5 hover:border-stone-400 transition-colors">
+                <div class="text-xs font-semibold">Fix Starvation with Aging</div>
+                <div class="text-[11px] subtle mt-0.5">Load starvation batch and boost waiting priority every 3u.</div>
+              </button>
+              <button data-goto="sandbox" class="w-full text-left panel-subtle rounded p-2.5 hover:border-stone-400 transition-colors">
+                <div class="text-xs font-semibold">Open Real-World App Sandbox</div>
+                <div class="text-[11px] subtle mt-0.5">Inspect Desktop OS Task Manager, API Queue, and ER Triage.</div>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel rounded-md p-4">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-xs font-semibold uppercase tracking-wider muted">Wait &amp; Turnaround Distribution</h2>
+            <button data-goto="quantum" class="text-[11px] font-medium muted hover:underline">Run Quantum Sweep →</button>
+          </div>
+          <div class="relative h-64">
+            <canvas id="overviewChart"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW: GANTT STUDIO ==================== -->
+      <section id="view-studio" class="view-section hidden space-y-4">
+        <div class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+          <!-- Left Controls Column -->
+          <div class="xl:col-span-4 space-y-4">
+            <div class="panel rounded-md p-4 space-y-3">
+              <div class="flex items-center justify-between">
+                <h2 class="text-xs font-semibold uppercase tracking-wider muted">Scheduler Policy</h2>
+                <button id="clearHighlightBtn" class="hidden text-[11px] underline muted">Clear filter</button>
+              </div>
+              <div>
+                <div class="flex justify-between text-xs mb-1">
+                  <label for="quantumInput">Round Robin Quantum (<span class="mono">q</span>)</label>
+                  <span id="quantumVal" class="mono font-semibold">q = 2</span>
+                </div>
+                <input id="quantumInput" type="range" min="1" max="10" value="2" class="w-full" />
+              </div>
+              <div>
+                <div class="flex justify-between text-xs mb-1">
+                  <label for="csInput">Context Switch Overhead</label>
+                  <span id="csVal" class="mono font-semibold">0u</span>
+                </div>
+                <input id="csInput" type="range" min="0" max="3" value="0" class="w-full" />
+              </div>
+              <div>
+                <div class="flex justify-between text-xs mb-1">
+                  <label for="agingInput">Priority Aging Interval</label>
+                  <span id="agingVal" class="mono font-semibold">Off</span>
+                </div>
+                <input id="agingInput" type="range" min="0" max="8" value="0" class="w-full" />
+                <p class="text-[10px] subtle mt-0.5">0 = off. When &gt; 0, waiting processes gain +1 priority every N units.</p>
+              </div>
+              <div class="grid grid-cols-2 gap-2 pt-1">
+                <button id="toggleSjfMode" class="btn-ghost rounded px-2.5 py-2 text-left">
+                  <div class="text-[10px] uppercase subtle">SJF Mode</div>
+                  <div id="sjfModeLabel" class="text-xs font-semibold mt-0.5">Non-Preemptive</div>
+                </button>
+                <button id="togglePriMode" class="btn-ghost rounded px-2.5 py-2 text-left">
+                  <div class="text-[10px] uppercase subtle">Priority Mode</div>
+                  <div id="priModeLabel" class="text-xs font-semibold mt-0.5">Non-Preemptive</div>
+                </button>
+              </div>
+              <button id="togglePriOrder" class="btn-ghost w-full rounded px-3 py-1.5 text-xs flex justify-between items-center">
+                <span class="subtle">Priority Order</span>
+                <span id="priOrderLabel" class="font-medium mono">Lower # = Higher</span>
+              </button>
+            </div>
+
+            <div class="panel rounded-md p-4">
+              <div class="flex items-center justify-between mb-3">
+                <h2 class="text-xs font-semibold uppercase tracking-wider muted">Process Queue (<span id="procCount">0</span>)</h2>
+                <div class="flex gap-2">
+                  <button id="randomBtn" class="text-[11px] muted hover:underline font-medium">Random</button>
+                  <button id="clearProcsBtn" class="text-[11px] hover:underline font-medium" style="color:var(--danger)">Clear</button>
+                </div>
+              </div>
+              <form id="addProcForm" class="grid grid-cols-12 gap-1.5 pb-3 mb-2 divider-b">
+                <input id="inPid" type="text" maxlength="10" placeholder="P6" class="input-clean col-span-3 px-2 py-1.5 rounded text-xs mono" />
+                <input id="inAt" type="number" min="0" max="60" value="0" title="Arrival Time" class="input-clean col-span-2 px-1.5 py-1.5 rounded text-xs mono text-center" />
+                <input id="inBt" type="number" min="1" max="30" value="4" title="Burst Time" class="input-clean col-span-2 px-1.5 py-1.5 rounded text-xs mono text-center" />
+                <input id="inPri" type="number" min="1" max="20" value="2" title="Priority" class="input-clean col-span-2 px-1.5 py-1.5 rounded text-xs mono text-center" />
+                <button type="submit" class="btn-primary col-span-3 rounded text-xs font-medium py-1.5">Add</button>
+              </form>
+              <div class="overflow-x-auto max-h-72 scroll-thin">
+                <table class="w-full text-xs">
+                  <thead class="text-[10px] uppercase subtle sticky top-0" style="background:var(--surface)">
+                    <tr class="divider-b">
+                      <th class="text-left py-1.5">PID</th>
+                      <th class="text-center py-1.5">AT</th>
+                      <th class="text-center py-1.5">BT</th>
+                      <th class="text-center py-1.5">Pri</th>
+                      <th class="w-6"></th>
+                    </tr>
+                  </thead>
+                  <tbody id="procTableBody" class="mono"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Animated Gantt Column -->
+          <div class="xl:col-span-8 space-y-4 min-w-0">
+            <!-- Transport Bar -->
+            <div class="panel rounded-md p-3 flex flex-wrap items-center gap-3">
+              <div class="flex items-center gap-1.5">
+                <button id="playPauseBtn" class="btn-primary px-3 py-1.5 rounded text-xs font-medium inline-flex items-center gap-1.5">
+                  <i data-lucide="play" class="w-3.5 h-3.5"></i> Play
+                </button>
+                <button id="stepBackBtn" title="Step back" class="btn-ghost p-1.5 rounded"><i data-lucide="step-back" class="w-3.5 h-3.5"></i></button>
+                <button id="stepFwdBtn" title="Step forward" class="btn-ghost p-1.5 rounded"><i data-lucide="step-forward" class="w-3.5 h-3.5"></i></button>
+                <button id="resetTimeBtn" title="Reset to 0" class="btn-ghost p-1.5 rounded"><i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i></button>
+                <button id="jumpEndBtn" class="btn-ghost px-2.5 py-1.5 rounded text-[11px] font-medium">End</button>
+              </div>
+              <div class="flex-1 min-w-[140px]">
+                <input id="scrubber" type="range" min="0" max="20" step="0.1" value="20" class="w-full" />
+              </div>
+              <div class="flex items-center gap-2 text-xs mono">
+                <span class="subtle">t=</span><span id="tLabel" class="font-semibold">0.0</span><span class="subtle">/</span><span id="tMaxLabel">0</span>
+                <select id="speedSel" class="input-clean rounded px-1.5 py-1 text-[11px] mono ml-1">
+                  <option value="0.5">0.5x</option>
+                  <option value="1" selected>1x</option>
+                  <option value="2">2x</option>
+                  <option value="4">4x</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- 4 Synchronized Gantt Charts -->
+            <div id="ganttCompareList" class="space-y-3"></div>
+
+            <!-- Deep Inspection Drawer -->
+            <div class="panel rounded-md p-4">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <h3 class="text-xs font-semibold uppercase tracking-wider muted">Execution Inspector</h3>
+                <div id="inspectorAlgoTabs" class="flex gap-1"></div>
+              </div>
+              <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-3">
+                <div class="panel-subtle rounded p-2.5">
+                  <div class="text-[10px] uppercase subtle mb-1">Active Core</div>
+                  <div id="inspCore" class="mono text-xs min-h-[24px] flex items-center gap-2"></div>
+                </div>
+                <div class="panel-subtle rounded p-2.5">
+                  <div class="text-[10px] uppercase subtle mb-1">Ready Queue</div>
+                  <div id="inspReady" class="mono text-xs min-h-[24px] flex items-center gap-1.5 flex-wrap"></div>
+                </div>
+                <div class="panel-subtle rounded p-2.5">
+                  <div class="text-[10px] uppercase subtle mb-1">Completed</div>
+                  <div id="inspDone" class="mono text-xs min-h-[24px] flex items-center gap-1.5 flex-wrap"></div>
+                </div>
+              </div>
+              <div class="overflow-x-auto scroll-thin">
+                <table class="w-full text-xs">
+                  <thead class="divider-b text-[10px] uppercase subtle">
+                    <tr>
+                      <th class="text-left py-1.5 pr-2">Process</th>
+                      <th class="text-right py-1.5 px-2">AT</th>
+                      <th class="text-right py-1.5 px-2">BT</th>
+                      <th class="text-right py-1.5 px-2">Pri</th>
+                      <th class="text-right py-1.5 px-2">CT</th>
+                      <th class="text-right py-1.5 px-2">TAT</th>
+                      <th class="text-right py-1.5 px-2">WT</th>
+                      <th class="text-right py-1.5 pl-2">RT</th>
+                    </tr>
+                  </thead>
+                  <tbody id="inspTableBody" class="mono"></tbody>
+                  <tfoot id="inspTableFoot" class="mono divider-t font-semibold"></tfoot>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW: APP SANDBOX ==================== -->
+      <section id="view-sandbox" class="view-section hidden space-y-5">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex gap-1.5 flex-wrap" id="domainTabs">
+            <button data-domain="os" class="btn-ghost px-3 py-1.5 rounded text-xs font-medium">Desktop Computer</button>
+            <button data-domain="cloud" class="btn-ghost px-3 py-1.5 rounded text-xs font-medium">Website Server</button>
+            <button data-domain="er" class="btn-ghost px-3 py-1.5 rounded text-xs font-medium">Hospital Emergency Room</button>
+          </div>
+          <button id="loadDomainIntoStudio" class="btn-primary px-3 py-1.5 rounded text-xs font-medium">Load Workload into Gantt Studio</button>
+        </div>
+
+        <div id="sandboxContent" class="space-y-4"></div>
+      </section>
+
+      <!-- ==================== VIEW: QUANTUM LAB ==================== -->
+      <section id="view-quantum" class="view-section hidden space-y-5">
+        <div class="panel rounded-md p-4">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div>
+              <h2 class="text-xs font-semibold uppercase tracking-wider muted">Round Robin Quantum Sweep (q = 1 to 10)</h2>
+              <p class="text-[11px] subtle mt-0.5">Automatically evaluates waiting time, response time, and context switches for every quantum value.</p>
+            </div>
+            <div id="optimalQuantumBadge" class="mono text-xs font-semibold px-2.5 py-1 rounded panel-subtle"></div>
+          </div>
+          <div class="relative h-72">
+            <canvas id="quantumSweepChart"></canvas>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <div class="panel rounded-md p-4">
+            <h2 class="text-xs font-semibold uppercase tracking-wider muted mb-3">Algorithm Time Comparison</h2>
+            <div class="relative h-64">
+              <canvas id="analyticsTimesChart"></canvas>
+            </div>
+          </div>
+          <div class="panel rounded-md p-4">
+            <h2 class="text-xs font-semibold uppercase tracking-wider muted mb-3">CPU Utilization vs Context Switches</h2>
+            <div class="relative h-64">
+              <canvas id="analyticsUtilChart"></canvas>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW: RUN HISTORY ==================== -->
+      <section id="view-history" class="view-section hidden space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-xs font-semibold uppercase tracking-wider muted">Saved Benchmark Runs</h2>
+            <p class="text-[11px] subtle mt-0.5">Stored locally in browser storage (syncs automatically with Express API when running the full-stack server).</p>
+          </div>
+          <div class="flex gap-2">
+            <button id="exportJsonBtn" class="btn-ghost px-2.5 py-1.5 rounded text-xs font-medium">Export JSON</button>
+            <button id="clearHistoryBtn" class="btn-ghost px-2.5 py-1.5 rounded text-xs font-medium" style="color:var(--danger)">Clear History</button>
+          </div>
+        </div>
+        <div id="historyList" class="space-y-2.5"></div>
+      </section>
+
+      <!-- ==================== VIEW: REFERENCE ==================== -->
+      <section id="view-reference" class="view-section hidden space-y-5">
+        <div class="panel rounded-md overflow-x-auto scroll-thin">
+          <table class="w-full text-xs">
+            <thead class="divider-b text-[10px] uppercase tracking-wider subtle panel-subtle">
+              <tr>
+                <th class="text-left py-2.5 px-4">Algorithm</th>
+                <th class="text-left py-2.5 px-3">Preemptive</th>
+                <th class="text-left py-2.5 px-3">Starvation Risk</th>
+                <th class="text-left py-2.5 px-3">Overhead</th>
+                <th class="text-left py-2.5 px-4">Best Suited For</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="divider-b">
+                <td class="py-2.5 px-4 font-semibold">FCFS</td>
+                <td class="py-2.5 px-3 muted">No</td>
+                <td class="py-2.5 px-3 muted">None</td>
+                <td class="py-2.5 px-3 muted">Minimal</td>
+                <td class="py-2.5 px-4 muted">Simple batch jobs with similar burst lengths</td>
+              </tr>
+              <tr class="divider-b">
+                <td class="py-2.5 px-4 font-semibold">SJF / SRTF</td>
+                <td class="py-2.5 px-3 muted">Optional (SRTF)</td>
+                <td class="py-2.5 px-3 muted">High for long jobs</td>
+                <td class="py-2.5 px-3 muted">Low–Medium</td>
+                <td class="py-2.5 px-4 muted">Batch workloads where burst duration is predictable</td>
+              </tr>
+              <tr class="divider-b">
+                <td class="py-2.5 px-4 font-semibold">Round Robin</td>
+                <td class="py-2.5 px-3 muted">Yes (by quantum q)</td>
+                <td class="py-2.5 px-3 muted">None</td>
+                <td class="py-2.5 px-3 muted">Tunable via q</td>
+                <td class="py-2.5 px-4 muted">Time-sharing, interactive desktops, API gateways</td>
+              </tr>
+              <tr>
+                <td class="py-2.5 px-4 font-semibold">Priority (+ Aging)</td>
+                <td class="py-2.5 px-3 muted">Optional</td>
+                <td class="py-2.5 px-3 muted">High without aging</td>
+                <td class="py-2.5 px-3 muted">Low–Medium</td>
+                <td class="py-2.5 px-4 muted">Real-time control, audio streams, emergency triage</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div class="panel rounded-md p-3.5">
+            <div class="text-[10px] uppercase tracking-wider subtle mb-1">Turnaround Time</div>
+            <div class="mono text-sm font-semibold">TAT = CT − AT</div>
+          </div>
+          <div class="panel rounded-md p-3.5">
+            <div class="text-[10px] uppercase tracking-wider subtle mb-1">Waiting Time</div>
+            <div class="mono text-sm font-semibold">WT = TAT − BT</div>
+          </div>
+          <div class="panel rounded-md p-3.5">
+            <div class="text-[10px] uppercase tracking-wider subtle mb-1">Response Time</div>
+            <div class="mono text-sm font-semibold">RT = FirstStart − AT</div>
+          </div>
+          <div class="panel rounded-md p-3.5">
+            <div class="text-[10px] uppercase tracking-wider subtle mb-1">CPU Utilization</div>
+            <div class="mono text-sm font-semibold">ΣBT / Makespan × 100%</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    // Muted editorial data colors (zero neon)
+    const PALETTE = [
+      '#2c5282', '#2f855a', '#b7791f', '#9b2c2c',
+      '#553c9a', '#285e61', '#c05621', '#4a5568',
+      '#3182ce', '#38a169', '#805ad5', '#d69e2e'
+    ];
+
+    const PRESETS = {
+      balanced: {
+        name: 'Balanced Batch', quantum: 2, cs: 0, aging: 0,
+        processes: [
+          { id: 'P1', label: 'Process 1', at: 0, bt: 6, pri: 2 },
+          { id: 'P2', label: 'Process 2', at: 1, bt: 4, pri: 1 },
+          { id: 'P3', label: 'Process 3', at: 2, bt: 2, pri: 3 },
+          { id: 'P4', label: 'Process 4', at: 4, bt: 5, pri: 2 },
+          { id: 'P5', label: 'Process 5', at: 5, bt: 3, pri: 4 },
+        ]
+      },
+      convoy: {
+        name: 'Convoy Effect', quantum: 3, cs: 0, aging: 0,
+        processes: [
+          { id: 'P1', label: 'Heavy Job', at: 0, bt: 14, pri: 3 },
+          { id: 'P2', label: 'Quick Job A', at: 1, bt: 2, pri: 1 },
+          { id: 'P3', label: 'Quick Job B', at: 2, bt: 1, pri: 2 },
+          { id: 'P4', label: 'Quick Job C', at: 3, bt: 2, pri: 2 },
+          { id: 'P5', label: 'Quick Job D', at: 4, bt: 1, pri: 1 },
+        ]
+      },
+      starvation: {
+        name: 'Priority Starvation', quantum: 2, cs: 0, aging: 0,
+        processes: [
+          { id: 'P1', label: 'Low-Pri Backup', at: 0, bt: 7, pri: 6 },
+          { id: 'P2', label: 'Urgent A', at: 0, bt: 4, pri: 1 },
+          { id: 'P3', label: 'Urgent B', at: 2, bt: 3, pri: 2 },
+          { id: 'P4', label: 'Urgent C', at: 3, bt: 4, pri: 1 },
+          { id: 'P5', label: 'Urgent D', at: 5, bt: 3, pri: 2 },
+          { id: 'P6', label: 'Urgent E', at: 7, bt: 3, pri: 1 },
+        ]
+      },
+      interactive: {
+        name: 'Interactive Mix', quantum: 2, cs: 0, aging: 0,
+        processes: [
+          { id: 'P1', label: 'UI Thread', at: 0, bt: 5, pri: 1 },
+          { id: 'P2', label: 'Compiler', at: 0, bt: 8, pri: 3 },
+          { id: 'P3', label: 'Audio DSP', at: 1, bt: 3, pri: 1 },
+          { id: 'P4', label: 'Indexer', at: 2, bt: 4, pri: 4 },
+          { id: 'P5', label: 'Sync', at: 4, bt: 2, pri: 2 },
+        ]
+      },
+      heavy: {
+        name: 'Heavy Contention (8)', quantum: 2, cs: 0, aging: 0,
+        processes: [
+          { id: 'P1', label: 'Task 1', at: 0, bt: 5, pri: 3 },
+          { id: 'P2', label: 'Task 2', at: 1, bt: 3, pri: 1 },
+          { id: 'P3', label: 'Task 3', at: 1, bt: 7, pri: 4 },
+          { id: 'P4', label: 'Task 4', at: 2, bt: 2, pri: 2 },
+          { id: 'P5', label: 'Task 5', at: 3, bt: 4, pri: 1 },
+          { id: 'P6', label: 'Task 6', at: 5, bt: 6, pri: 2 },
+          { id: 'P7', label: 'Task 7', at: 6, bt: 2, pri: 5 },
+          { id: 'P8', label: 'Task 8', at: 8, bt: 3, pri: 3 },
+        ]
+      }
+    };
+
+    const DOMAINS = {
+      os: {
+        title: 'Desktop Computer (Task Manager)',
+        subtitle: 'Your laptop runs music, mouse clicks, a big download, and background files at the same time. This shows which scheduler keeps your screen smooth.',
+        limitLabel: 'Max Safe Wait',
+        quantum: 2,
+        processes: [
+          { id: 'AUD', label: 'Music / Audio', at: 0, bt: 3, pri: 1, sla: 2 },
+          { id: 'CMP', label: 'Big Code Build', at: 0, bt: 10, pri: 4, sla: 18 },
+          { id: 'UI', label: 'Screen & Mouse', at: 1, bt: 2, pri: 1, sla: 3 },
+          { id: 'IDX', label: 'File Search', at: 2, bt: 5, pri: 5, sla: 14 },
+          { id: 'NET', label: 'Web Browser', at: 3, bt: 4, pri: 2, sla: 6 },
+          { id: 'BKP', label: 'Auto Backup', at: 5, bt: 4, pri: 6, sla: 20 },
+        ]
+      },
+      cloud: {
+        title: 'Website Server (Requests)',
+        subtitle: 'Users send different requests at once. Important actions like Login and Payment need to start fast, while big exports can wait.',
+        limitLabel: 'Max Safe Wait',
+        quantum: 2,
+        processes: [
+          { id: 'R1', label: 'Report Download', at: 0, bt: 9, pri: 4, sla: 16 },
+          { id: 'R2', label: 'User Login', at: 1, bt: 2, pri: 1, sla: 3 },
+          { id: 'R3', label: 'Payment', at: 2, bt: 3, pri: 1, sla: 4 },
+          { id: 'R4', label: 'Search Bar', at: 2, bt: 2, pri: 2, sla: 5 },
+          { id: 'R5', label: 'Email Alert', at: 3, bt: 4, pri: 3, sla: 10 },
+          { id: 'R6', label: 'Status Check', at: 4, bt: 1, pri: 1, sla: 2 },
+        ]
+      },
+      er: {
+        title: 'Hospital Emergency Room',
+        subtitle: 'Patients are just like CPU processes: each arrives at a time, needs treatment, and has an urgency level. Serious cases cannot wait behind minor ones.',
+        limitLabel: 'Max Safe Wait',
+        quantum: 3,
+        processes: [
+          { id: 'PT1', label: 'Mild Sprain', at: 0, bt: 5, pri: 4, sla: 12 },
+          { id: 'PT2', label: 'Heart Emergency', at: 1, bt: 6, pri: 1, sla: 2 },
+          { id: 'PT3', label: 'Fever Check', at: 2, bt: 2, pri: 3, sla: 8 },
+          { id: 'PT4', label: 'Car Accident', at: 3, bt: 4, pri: 1, sla: 2 },
+          { id: 'PT5', label: 'Allergic Rash', at: 4, bt: 3, pri: 2, sla: 6 },
+          { id: 'PT6', label: 'Follow-up Check', at: 5, bt: 2, pri: 4, sla: 14 },
+        ]
+      }
+    };
+
+    const ALGO_INFO = {
+      fcfs: { key: 'fcfs', name: 'FCFS', color: '#2c5282' },
+      sjf: { key: 'sjf', name: 'SJF', color: '#2f855a' },
+      rr: { key: 'rr', name: 'Round Robin', color: '#553c9a' },
+      priority: { key: 'priority', name: 'Priority', color: '#b7791f' },
+    };
+
+    const VIEW_TITLES = {
+      overview: ['Overview', 'CPU scheduling benchmarks across FCFS, SJF/SRTF, Round Robin, and Priority.'],
+      studio: ['Gantt Studio', 'Synchronized animated timelines, live CPU core state, and inline queue editor.'],
+      sandbox: ['App Sandbox', 'Real-life examples showing which scheduler keeps important tasks on time.'],
+      quantum: ['Quantum Lab', 'Round Robin quantum sweep (q = 1..10) and comparative efficiency charts.'],
+      history: ['Run History', 'Saved benchmark runs persisted locally with JSON/CSV export.'],
+      reference: ['Reference', 'Algorithm properties, starvation trade-offs, and core OS formulas.'],
+    };
+
+    const state = {
+      view: 'overview',
+      processes: [],
+      quantum: 2,
+      cs: 0,
+      aging: 0,
+      sjfPreemptive: false,
+      priorityPreemptive: false,
+      priorityOrder: 'lower',
+      highlightedPid: null,
+      inspAlgo: 'fcfs',
+      activeDomain: 'os',
+      results: {},
+      maxTime: 0,
+      currentTime: 0,
+      isPlaying: false,
+      speed: 1,
+      rafId: null,
+      lastTs: null,
+      history: [],
+      charts: {},
+    };
+
+    // ==============================
+    // Scheduling Engine
+    // ==============================
+    function cloneProcs(list) {
+      return list.map((p, idx) => ({
+        ...p,
+        idx,
+        rem: p.bt,
+        effPri: p.pri,
+        waitAccum: 0,
+        firstStart: null,
+        ct: 0,
+        tat: 0,
+        wt: 0,
+        rt: 0,
+        done: false,
+      }));
+    }
+
+    function pushSeg(tl, seg) {
+      if (seg.end <= seg.start) return;
+      const last = tl[tl.length - 1];
+      if (last && last.type === seg.type && last.pid === seg.pid && Math.abs(last.end - seg.start) < 1e-9) {
+        last.end = seg.end;
+      } else {
+        tl.push({ ...seg });
+      }
+    }
+
+    function finalize(key, name, timeline, procs) {
+      const done = procs.map(p => {
+        const tat = p.ct - p.at;
+        const wt = tat - p.bt;
+        const rt = p.firstStart !== null ? p.firstStart - p.at : 0;
+        return { ...p, tat, wt, rt };
+      });
+      const n = done.length;
+      const makespan = timeline.length ? Math.max(...timeline.map(s => s.end)) : 0;
+      const busy = done.reduce((a, b) => a + b.bt, 0);
+      const avgWT = n ? done.reduce((a, b) => a + b.wt, 0) / n : 0;
+      const avgTAT = n ? done.reduce((a, b) => a + b.tat, 0) / n : 0;
+      const avgRT = n ? done.reduce((a, b) => a + b.rt, 0) / n : 0;
+      const cpuUtil = makespan > 0 ? (busy / makespan) * 100 : 0;
+      const throughput = makespan > 0 ? n / makespan : 0;
+      let ctx = 0, prev = null;
+      for (const s of timeline) {
+        if (s.type === 'proc') {
+          if (prev && prev !== s.pid) ctx++;
+          prev = s.pid;
+        }
+      }
+      return { key, name, timeline, processes: done, makespan, avgWT, avgTAT, avgRT, cpuUtil, throughput, ctx };
+    }
+
+    function simFCFS(list, cs) {
+      const procs = cloneProcs(list);
+      const sorted = [...procs].sort((a, b) => a.at - b.at || a.idx - b.idx);
+      const tl = [];
+      let t = 0, prev = null;
+      for (const p of sorted) {
+        if (t < p.at) { pushSeg(tl, { type: 'idle', pid: 'IDLE', color: '', start: t, end: p.at }); t = p.at; prev = null; }
+        if (prev && prev !== p.id && cs > 0) { pushSeg(tl, { type: 'cs', pid: 'CS', color: '', start: t, end: t + cs }); t += cs; }
+        p.firstStart = t;
+        pushSeg(tl, { type: 'proc', pid: p.id, color: p.color, start: t, end: t + p.bt });
+        t += p.bt; p.ct = t; p.rem = 0; p.done = true; prev = p.id;
+      }
+      return finalize('fcfs', 'FCFS', tl, procs);
+    }
+
+    function simSJF(list, preemptive, cs) {
+      const procs = cloneProcs(list);
+      const tl = [];
+      let t = 0, done = 0, prev = null;
+      while (done < procs.length) {
+        const ready = procs.filter(p => !p.done && p.at <= t);
+        if (!ready.length) {
+          const next = Math.min(...procs.filter(p => !p.done).map(p => p.at));
+          pushSeg(tl, { type: 'idle', pid: 'IDLE', color: '', start: t, end: next });
+          t = next; prev = null; continue;
+        }
+        ready.sort((a, b) => (preemptive ? a.rem - b.rem : a.bt - b.bt) || a.at - b.at || a.idx - b.idx);
+        const p = ready[0];
+        if (prev && prev !== p.id && cs > 0) { pushSeg(tl, { type: 'cs', pid: 'CS', color: '', start: t, end: t + cs }); t += cs; }
+        if (p.firstStart === null) p.firstStart = t;
+        const step = preemptive ? 1 : p.bt;
+        pushSeg(tl, { type: 'proc', pid: p.id, color: p.color, start: t, end: t + step });
+        t += step; p.rem -= step; prev = p.id;
+        if (p.rem <= 0) { p.done = true; p.ct = t; done++; }
+      }
+      return finalize('sjf', preemptive ? 'SRTF (Preemptive)' : 'SJF (Non-Preemptive)', tl, procs);
+    }
+
+    function simRR(list, qVal, cs) {
+      const procs = cloneProcs(list);
+      const tl = [];
+      const queue = [];
+      const seen = new Set();
+      let t = 0, done = 0, prev = null;
+      const enq = (upTo) => {
+        procs.filter(p => !p.done && !seen.has(p.id) && p.at <= upTo)
+          .sort((a, b) => a.at - b.at || a.idx - b.idx)
+          .forEach(p => { queue.push(p); seen.add(p.id); });
+      };
+      enq(t);
+      while (done < procs.length) {
+        if (!queue.length) {
+          const next = Math.min(...procs.filter(p => !p.done).map(p => p.at));
+          pushSeg(tl, { type: 'idle', pid: 'IDLE', color: '', start: t, end: next });
+          t = next; prev = null; enq(t); continue;
+        }
+        const p = queue.shift();
+        if (prev && prev !== p.id && cs > 0) { pushSeg(tl, { type: 'cs', pid: 'CS', color: '', start: t, end: t + cs }); t += cs; enq(t); }
+        if (p.firstStart === null) p.firstStart = t;
+        const slice = Math.min(qVal, p.rem);
+        pushSeg(tl, { type: 'proc', pid: p.id, color: p.color, start: t, end: t + slice });
+        t += slice; p.rem -= slice; prev = p.id; enq(t);
+        if (p.rem <= 0) { p.done = true; p.ct = t; done++; } else { queue.push(p); }
+      }
+      return finalize('rr', `Round Robin (q=${qVal})`, tl, procs);
+    }
+
+    function simPriority(list, preemptive, order, cs, aging) {
+      const procs = cloneProcs(list);
+      const tl = [];
+      const cmp = (a, b) => {
+        if (a.effPri !== b.effPri) return order === 'lower' ? a.effPri - b.effPri : b.effPri - a.effPri;
+        return a.at - b.at || a.idx - b.idx;
+      };
+      let t = 0, done = 0, prev = null;
+      while (done < procs.length) {
+        const ready = procs.filter(p => !p.done && p.at <= t);
+        if (!ready.length) {
+          const next = Math.min(...procs.filter(p => !p.done).map(p => p.at));
+          pushSeg(tl, { type: 'idle', pid: 'IDLE', color: '', start: t, end: next });
+          t = next; prev = null; continue;
+        }
+        ready.sort(cmp);
+        const p = ready[0];
+        if (prev && prev !== p.id && cs > 0) {
+          pushSeg(tl, { type: 'cs', pid: 'CS', color: '', start: t, end: t + cs });
+          t += cs;
+        }
+        if (p.firstStart === null) p.firstStart = t;
+        const step = (preemptive || aging > 0) ? 1 : p.bt;
+        pushSeg(tl, { type: 'proc', pid: p.id, color: p.color, start: t, end: t + step });
+        t += step; p.rem -= step; prev = p.id;
+        p.waitAccum = 0;
+
+        if (aging > 0) {
+          for (const w of procs) {
+            if (!w.done && w.id !== p.id && w.at < t) {
+              w.waitAccum += step;
+              if (w.waitAccum >= aging) {
+                w.waitAccum = 0;
+                w.effPri = order === 'lower' ? Math.max(1, w.effPri - 1) : w.effPri + 1;
+              }
+            }
+          }
+        }
+
+        if (p.rem <= 0) { p.done = true; p.ct = t; done++; }
+      }
+      const modeText = preemptive ? 'Preemptive' : 'Non-Preemptive';
+      const agingText = aging > 0 ? `, Aging ${aging}u` : '';
+      return finalize('priority', `Priority (${modeText}${agingText})`, tl, procs);
+    }
+
+    function computeAll(list, cfg) {
+      return {
+        fcfs: simFCFS(list, cfg.cs),
+        sjf: simSJF(list, cfg.sjfPreemptive, cfg.cs),
+        rr: simRR(list, cfg.quantum, cfg.cs),
+        priority: simPriority(list, cfg.priorityPreemptive, cfg.priorityOrder, cfg.cs, cfg.aging),
+      };
+    }
+
+    function recompute(jumpEnd = false) {
+      state.results = computeAll(state.processes, state);
+      state.maxTime = Math.max(...Object.values(state.results).map(r => r.makespan), 0);
+      if (jumpEnd || state.currentTime > state.maxTime) state.currentTime = state.maxTime;
+      document.getElementById('scrubber').max = String(state.maxTime);
+      document.getElementById('scrubber').value = String(state.currentTime);
+      document.getElementById('tLabel').textContent = state.currentTime.toFixed(1);
+      document.getElementById('tMaxLabel').textContent = String(state.maxTime);
+      render();
+    }
+
+    // ==============================
+    // Render Functions
+    // ==============================
+    function toast(msg) {
+      const el = document.createElement('div');
+      el.className = 'panel shadow-md px-3 py-2 rounded text-xs font-medium';
+      el.textContent = msg;
+      document.getElementById('toastStack').appendChild(el);
+      setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 200); }, 2200);
+    }
+
+    function buildGantt(res, curT, scaleMax, height = 'h-10') {
+      if (!scaleMax || !res.timeline.length) {
+        return `<div class="${height} panel-subtle rounded flex items-center justify-center text-xs subtle">No processes scheduled</div>`;
+      }
+      const headPct = Math.min(100, Math.max(0, (curT / scaleMax) * 100));
+      const bars = res.timeline.map(seg => {
+        if (seg.start >= curT) return '';
+        const endV = Math.min(seg.end, curT);
+        const left = (seg.start / scaleMax) * 100;
+        const width = ((endV - seg.start) / scaleMax) * 100;
+        const dim = state.highlightedPid && seg.type === 'proc' && seg.pid !== state.highlightedPid;
+        const lbl = width >= 4.2 ? (seg.type === 'idle' ? 'IDLE' : seg.pid) : '';
+        if (seg.type === 'idle') {
+          return `<div data-tip-pid="IDLE" data-tip-s="${seg.start}" data-tip-e="${seg.end}" data-tip-a="${res.name}" style="left:${left}%;width:${width}%" class="gantt-bar hatch-idle absolute top-0 bottom-0 divider-r flex items-center justify-center text-[10px] mono subtle overflow-hidden">${lbl}</div>`;
+        }
+        if (seg.type === 'cs') {
+          return `<div data-tip-pid="Context Switch" data-tip-s="${seg.start}" data-tip-e="${seg.end}" data-tip-a="${res.name}" style="left:${left}%;width:${width}%" class="gantt-bar hatch-cs absolute top-0 bottom-0 divider-r flex items-center justify-center text-[9px] mono muted overflow-hidden">${width >= 3 ? 'CS' : ''}</div>`;
+        }
+        return `<div data-pid="${seg.pid}" data-tip-pid="${seg.pid}" data-tip-s="${seg.start}" data-tip-e="${seg.end}" data-tip-a="${res.name}" style="left:${left}%;width:${width}%;background:${seg.color}" class="gantt-bar ${dim ? 'gantt-dim' : ''} absolute top-0 bottom-0 border-r border-white/25 flex items-center justify-center text-[11px] mono font-semibold text-white cursor-pointer overflow-hidden select-none">${lbl}</div>`;
+      }).join('');
+
+      const step = scaleMax <= 16 ? 1 : scaleMax <= 34 ? 2 : scaleMax <= 60 ? 5 : 10;
+      const ticks = [];
+      for (let v = 0; v <= scaleMax; v += step) {
+        ticks.push(`<span class="absolute top-0 text-[10px] mono subtle -translate-x-1/2" style="left:${(v / scaleMax) * 100}%">${v}</span>`);
+      }
+      if (scaleMax % step !== 0) ticks.push(`<span class="absolute top-0 text-[10px] mono subtle -translate-x-1/2" style="left:100%">${scaleMax}</span>`);
+
+      return `
+        <div>
+          <div class="relative ${height} w-full rounded panel-subtle overflow-hidden">
+            ${bars}
+            <div class="absolute top-0 bottom-0 w-px z-20 pointer-events-none" style="left:${headPct}%;background:var(--danger)"></div>
+          </div>
+          <div class="relative h-4 mt-1">${ticks.join('')}</div>
+        </div>`;
+    }
+
+    function destroyChart(key) {
+      if (state.charts[key]) { state.charts[key].destroy(); state.charts[key] = null; }
+    }
+
+    function chartColors() {
+      const dark = document.documentElement.classList.contains('dark');
+      return {
+        tick: dark ? '#b4b4ad' : '#52525b',
+        grid: dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
+      };
+    }
+
+    function renderOverview() {
+      const keys = ['fcfs', 'sjf', 'rr', 'priority'];
+      const kpis = document.getElementById('overviewKpis');
+      if (!state.processes.length) {
+        kpis.innerHTML = `<div class="col-span-2 lg:col-span-4 panel rounded-md p-6 text-center text-xs subtle">No processes in queue. Load a preset or add processes in Gantt Studio.</div>`;
+        return;
+      }
+      const bestWT = [...keys].sort((a, b) => state.results[a].avgWT - state.results[b].avgWT)[0];
+      const bestRT = [...keys].sort((a, b) => state.results[a].avgRT - state.results[b].avgRT)[0];
+      const bestUtil = [...keys].sort((a, b) => state.results[b].cpuUtil - state.results[a].cpuUtil)[0];
+      const totalBT = state.processes.reduce((a, b) => a + b.bt, 0);
+
+      kpis.innerHTML = `
+        <div class="panel rounded-md p-3.5">
+          <div class="text-[10px] uppercase tracking-wider subtle">Lowest Avg Wait</div>
+          <div class="flex items-baseline justify-between mt-1.5">
+            <span class="text-base font-semibold">${ALGO_INFO[bestWT].name}</span>
+            <span class="mono text-xs font-medium" style="color:var(--signal)">${state.results[bestWT].avgWT.toFixed(2)}u</span>
+          </div>
+        </div>
+        <div class="panel rounded-md p-3.5">
+          <div class="text-[10px] uppercase tracking-wider subtle">Fastest Response</div>
+          <div class="flex items-baseline justify-between mt-1.5">
+            <span class="text-base font-semibold">${ALGO_INFO[bestRT].name}</span>
+            <span class="mono text-xs font-medium muted">${state.results[bestRT].avgRT.toFixed(2)}u</span>
+          </div>
+        </div>
+        <div class="panel rounded-md p-3.5">
+          <div class="text-[10px] uppercase tracking-wider subtle">Peak CPU Util</div>
+          <div class="flex items-baseline justify-between mt-1.5">
+            <span class="text-base font-semibold">${ALGO_INFO[bestUtil].name}</span>
+            <span class="mono text-xs font-medium muted">${state.results[bestUtil].cpuUtil.toFixed(1)}%</span>
+          </div>
+        </div>
+        <div class="panel rounded-md p-3.5">
+          <div class="text-[10px] uppercase tracking-wider subtle">Active Workload</div>
+          <div class="flex items-baseline justify-between mt-1.5">
+            <span class="text-base font-semibold">${state.processes.length} tasks</span>
+            <span class="mono text-xs subtle">ΣBT=${totalBT}u</span>
+          </div>
+        </div>`;
+
+      const minWT = Math.min(...keys.map(k => state.results[k].avgWT));
+      document.getElementById('overviewScorecardBody').innerHTML = keys.map(k => {
+        const r = state.results[k];
+        const isBest = Math.abs(r.avgWT - minWT) < 1e-6;
+        return `
+          <tr class="divider-b last:border-0">
+            <td class="py-2.5 pr-2 font-sans font-medium flex items-center gap-2">
+              <span class="w-2 h-2 rounded-sm shrink-0" style="background:${ALGO_INFO[k].color}"></span>
+              ${r.name}
+            </td>
+            <td class="py-2.5 px-2 text-right font-semibold" style="${isBest ? 'color:var(--signal)' : ''}">${r.avgWT.toFixed(2)}</td>
+            <td class="py-2.5 px-2 text-right">${r.avgTAT.toFixed(2)}</td>
+            <td class="py-2.5 px-2 text-right">${r.avgRT.toFixed(2)}</td>
+            <td class="py-2.5 px-2 text-right">${r.cpuUtil.toFixed(1)}%</td>
+            <td class="py-2.5 px-2 text-right">${r.throughput.toFixed(3)}</td>
+            <td class="py-2.5 pl-2 text-right">${r.ctx}</td>
+          </tr>`;
+      }).join('');
+
+      const worstWT = [...keys].sort((a, b) => state.results[b].avgWT - state.results[a].avgWT)[0];
+      const pct = state.results[worstWT].avgWT > 0
+        ? (((state.results[worstWT].avgWT - state.results[bestWT].avgWT) / state.results[worstWT].avgWT) * 100).toFixed(1)
+        : '0.0';
+      document.getElementById('overviewVerdict').innerHTML =
+        `On this workload, <strong>${state.results[bestWT].name}</strong> cuts average waiting time by <strong>${pct}%</strong> compared to ${state.results[worstWT].name} (<span class="mono">${state.results[bestWT].avgWT.toFixed(2)}u</span> vs <span class="mono">${state.results[worstWT].avgWT.toFixed(2)}u</span>).`;
+
+      destroyChart('overview');
+      const { tick, grid } = chartColors();
+      state.charts.overview = new Chart(document.getElementById('overviewChart').getContext('2d'), {
+        type: 'bar',
+        data: {
+          labels: keys.map(k => ALGO_INFO[k].name),
+          datasets: [
+            { label: 'Avg Waiting', data: keys.map(k => +state.results[k].avgWT.toFixed(2)), backgroundColor: '#2c5282', borderRadius: 2 },
+            { label: 'Avg Turnaround', data: keys.map(k => +state.results[k].avgTAT.toFixed(2)), backgroundColor: '#2f855a', borderRadius: 2 },
+            { label: 'Avg Response', data: keys.map(k => +state.results[k].avgRT.toFixed(2)), backgroundColor: '#b7791f', borderRadius: 2 },
+          ]
+        },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: tick, font: { family: 'IBM Plex Sans', size: 11 } } } },
+          scales: {
+            x: { ticks: { color: tick }, grid: { display: false } },
+            y: { beginAtZero: true, ticks: { color: tick }, grid: { color: grid } }
+          }
+        }
+      });
+    }
+
+    function nextPid() {
+      const set = new Set(state.processes.map(p => p.id.toUpperCase()));
+      let i = 1; while (set.has(`P${i}`)) i++;
+      return `P${i}`;
+    }
+
+    function renderStudio() {
+      document.getElementById('procCount').textContent = String(state.processes.length);
+      document.getElementById('inPid').value = nextPid();
+      document.getElementById('clearHighlightBtn').classList.toggle('hidden', !state.highlightedPid);
+
+      document.getElementById('procTableBody').innerHTML = state.processes.length
+        ? state.processes.map((p, i) => `
+          <tr class="divider-b last:border-0 ${state.highlightedPid === p.id ? 'panel-subtle' : ''}">
+            <td class="py-1.5">
+              <button data-hl="${p.id}" class="flex items-center gap-1.5 font-semibold">
+                <span class="w-2 h-2 rounded-sm" style="background:${p.color}"></span>${p.id}
+              </button>
+            </td>
+            <td class="text-center py-1"><input data-edit="${i}" data-f="at" type="number" min="0" max="60" value="${p.at}" class="w-11 text-center bg-transparent rounded hover:panel-subtle focus:input-clean" /></td>
+            <td class="text-center py-1"><input data-edit="${i}" data-f="bt" type="number" min="1" max="30" value="${p.bt}" class="w-11 text-center bg-transparent rounded hover:panel-subtle focus:input-clean" /></td>
+            <td class="text-center py-1"><input data-edit="${i}" data-f="pri" type="number" min="1" max="20" value="${p.pri}" class="w-11 text-center bg-transparent rounded hover:panel-subtle focus:input-clean" /></td>
+            <td class="text-right py-1"><button data-del="${i}" class="subtle hover:text-inherit p-0.5"><i data-lucide="x" class="w-3 h-3"></i></button></td>
+          </tr>`).join('')
+        : `<tr><td colspan="5" class="py-4 text-center subtle">Queue empty</td></tr>`;
+
+      renderStudioTimelines();
+      lucide.createIcons();
+    }
+
+    function renderStudioTimelines() {
+      const keys = ['fcfs', 'sjf', 'rr', 'priority'];
+      const minWT = state.processes.length ? Math.min(...keys.map(k => state.results[k].avgWT)) : 0;
+
+      document.getElementById('ganttCompareList').innerHTML = keys.map(k => {
+        const r = state.results[k];
+        const isBest = state.processes.length && Math.abs(r.avgWT - minWT) < 1e-6;
+        const active = r.timeline.find(s => state.currentTime >= s.start && state.currentTime < s.end);
+        const badge = active
+          ? (active.type === 'proc' ? `<span class="mono text-[10px] font-semibold text-white px-1.5 py-0.5 rounded-sm" style="background:${active.color}">${active.pid}</span>` : `<span class="mono text-[10px] px-1.5 py-0.5 rounded-sm panel-subtle subtle">${active.pid}</span>`)
+          : `<span class="mono text-[10px] subtle">DONE</span>`;
+        return `
+          <div class="panel rounded-md p-3.5" style="${isBest ? 'border-color:var(--signal)' : ''}">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <div class="flex items-center gap-2">
+                <span class="w-2 h-2 rounded-sm" style="background:${ALGO_INFO[k].color}"></span>
+                <span class="text-xs font-semibold">${r.name}</span>
+                ${isBest ? `<span class="text-[10px] mono font-medium" style="color:var(--signal)">Best WT</span>` : ''}
+                ${badge}
+              </div>
+              <div class="mono text-[11px] subtle flex gap-3">
+                <span>WT <strong style="color:var(--ink)">${r.avgWT.toFixed(2)}</strong></span>
+                <span>TAT <strong style="color:var(--ink)">${r.avgTAT.toFixed(2)}</strong></span>
+                <span class="hidden sm:inline">RT <strong style="color:var(--ink)">${r.avgRT.toFixed(2)}</strong></span>
+                <span class="hidden md:inline">Util <strong style="color:var(--ink)">${r.cpuUtil.toFixed(0)}%</strong></span>
+              </div>
+            </div>
+            ${buildGantt(r, state.currentTime, state.maxTime, 'h-9')}
+          </div>`;
+      }).join('');
+
+      // Inspector
+      document.getElementById('inspectorAlgoTabs').innerHTML = keys.map(k =>
+        `<button data-insp="${k}" class="px-2.5 py-1 rounded text-[11px] font-medium ${state.inspAlgo === k ? 'btn-primary' : 'btn-ghost'}">${ALGO_INFO[k].name}</button>`
+      ).join('');
+
+      const res = state.results[state.inspAlgo];
+      if (!res || !state.processes.length) return;
+      const active = res.timeline.find(s => state.currentTime >= s.start && state.currentTime < s.end);
+      document.getElementById('inspCore').innerHTML = active && active.type === 'proc'
+        ? `<span class="px-2 py-0.5 rounded-sm text-white font-semibold" style="background:${active.color}">${active.pid}</span><span class="subtle">${active.start}→${active.end}</span>`
+        : `<span class="subtle">${active ? active.pid : 'Complete'}</span>`;
+
+      const runPid = active && active.type === 'proc' ? active.pid : null;
+      const ready = res.processes.filter(p => p.at <= state.currentTime && p.ct > state.currentTime && p.id !== runPid);
+      const done = res.processes.filter(p => p.ct <= state.currentTime);
+      document.getElementById('inspReady').innerHTML = ready.length
+        ? ready.map(p => `<span class="px-1.5 py-0.5 rounded-sm text-white text-[10px] font-semibold" style="background:${p.color}">${p.id}</span>`).join('')
+        : `<span class="subtle">Empty</span>`;
+      document.getElementById('inspDone').innerHTML = done.length
+        ? done.map(p => `<span class="px-1.5 py-0.5 rounded-sm panel-subtle text-[10px]">${p.id}</span>`).join('')
+        : `<span class="subtle">None</span>`;
+
+      document.getElementById('inspTableBody').innerHTML = res.processes.map(p => `
+        <tr class="divider-b last:border-0">
+          <td class="py-1.5 pr-2 font-semibold">${p.id}</td>
+          <td class="py-1.5 px-2 text-right">${p.at}</td>
+          <td class="py-1.5 px-2 text-right">${p.bt}</td>
+          <td class="py-1.5 px-2 text-right">${p.pri}</td>
+          <td class="py-1.5 px-2 text-right font-semibold">${p.ct}</td>
+          <td class="py-1.5 px-2 text-right">${p.tat}</td>
+          <td class="py-1.5 px-2 text-right font-semibold" style="color:var(--signal)">${p.wt}</td>
+          <td class="py-1.5 pl-2 text-right">${p.rt}</td>
+        </tr>`).join('');
+      document.getElementById('inspTableFoot').innerHTML = `
+        <tr>
+          <td class="py-2 pr-2" colspan="5">Mean (${res.processes.length} processes)</td>
+          <td class="py-2 px-2 text-right">${res.avgTAT.toFixed(2)}</td>
+          <td class="py-2 px-2 text-right" style="color:var(--signal)">${res.avgWT.toFixed(2)}</td>
+          <td class="py-2 pl-2 text-right">${res.avgRT.toFixed(2)}</td>
+        </tr>`;
+    }
+
+    function renderSandbox() {
+      const dom = DOMAINS[state.activeDomain];
+      document.querySelectorAll('#domainTabs button').forEach(btn => {
+        btn.className = btn.dataset.domain === state.activeDomain
+          ? 'btn-primary px-3 py-1.5 rounded text-xs font-medium'
+          : 'btn-ghost px-3 py-1.5 rounded text-xs font-medium';
+      });
+
+      const list = dom.processes.map((p, i) => ({ ...p, color: PALETTE[i % PALETTE.length] }));
+      const sim = computeAll(list, {
+        quantum: dom.quantum,
+        cs: 0,
+        sjfPreemptive: true,
+        priorityPreemptive: true,
+        priorityOrder: 'lower',
+        aging: state.aging
+      });
+      const keys = ['fcfs', 'sjf', 'rr', 'priority'];
+      const maxT = Math.max(...keys.map(k => sim[k].makespan));
+
+      const ranked = keys
+        .map(k => ({ key: k, res: sim[k], late: sim[k].processes.filter(p => p.rt > p.sla) }))
+        .sort((a, b) => a.late.length - b.late.length || a.res.avgRT - b.res.avgRT);
+      const winner = ranked[0];
+      const totalTasks = list.length;
+      const onTimeCount = totalTasks - winner.late.length;
+
+      const impactCards = keys.map(k => {
+        const r = sim[k];
+        const late = r.processes.filter(p => p.rt > p.sla);
+        const isWin = k === winner.key;
+        return `
+          <div class="panel rounded-md p-4" style="${isWin ? 'border-color:var(--signal)' : ''}">
+            <div class="flex items-center justify-between gap-2 mb-1.5">
+              <span class="text-sm font-semibold">${r.name}</span>
+              <span class="mono text-[11px] font-semibold px-2 py-0.5 rounded-sm panel-subtle" style="color:${late.length ? 'var(--danger)' : 'var(--signal)'}">
+                ${late.length ? `${late.length} Late` : 'All On Time'}
+              </span>
+            </div>
+            <div class="text-xs muted mb-3">
+              Avg Wait: <strong class="mono">${r.avgWT.toFixed(1)}u</strong> &nbsp;·&nbsp;
+              First Start Wait: <strong class="mono">${r.avgRT.toFixed(1)}u</strong>
+            </div>
+            ${buildGantt(r, maxT, maxT, 'h-9')}
+            ${late.length
+              ? `<div class="mt-2.5 text-xs leading-relaxed" style="color:var(--danger)"><strong>Too slow for:</strong> ${late.map(b => `${b.label} (waited ${b.rt}u, limit ${b.sla}u)`).join(' · ')}</div>`
+              : `<div class="mt-2.5 text-xs" style="color:var(--signal)">Every task started within its safe wait limit.</div>`}
+          </div>`;
+      }).join('');
+
+      document.getElementById('sandboxContent').innerHTML = `
+        <div class="panel rounded-md p-4">
+          <div class="flex flex-wrap items-start justify-between gap-3 mb-3">
+            <div>
+              <h2 class="text-sm font-semibold">${dom.title}</h2>
+              <p class="text-xs muted mt-0.5 max-w-2xl">${dom.subtitle}</p>
+            </div>
+            <div class="panel-subtle rounded px-3 py-2 text-xs">
+              <span class="subtle">Best here:</span>
+              <strong class="ml-1" style="color:var(--signal)">${winner.res.name}</strong>
+              <span class="mono ml-1.5 muted">(${onTimeCount}/${totalTasks} on time)</span>
+            </div>
+          </div>
+
+          <div class="panel-subtle rounded px-3 py-2 text-xs muted mb-3">
+            <strong>How to read this:</strong> Every scheduler runs the exact same list below. A task is marked <strong style="color:var(--signal)">On Time</strong> if it gets its first turn before its <em>${dom.limitLabel}</em>, or <strong style="color:var(--danger)">Late</strong> if it waits too long.
+          </div>
+
+          <div class="overflow-x-auto scroll-thin">
+            <table class="w-full text-xs">
+              <thead class="divider-b text-[10px] uppercase subtle">
+                <tr>
+                  <th class="text-left py-2">Task Name</th>
+                  <th class="text-right py-2 px-2">Arrives At</th>
+                  <th class="text-right py-2 px-2">Takes Time</th>
+                  <th class="text-right py-2 px-2">Urgency (1 = Highest)</th>
+                  <th class="text-right py-2 pl-2">${dom.limitLabel}</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${list.map(p => `
+                  <tr class="divider-b last:border-0">
+                    <td class="py-2 font-medium"><span class="inline-block w-2.5 h-2.5 rounded-sm mr-2 align-middle" style="background:${p.color}"></span>${p.label} <span class="mono subtle text-[10px]">(${p.id})</span></td>
+                    <td class="py-2 px-2 text-right mono">${p.at}</td>
+                    <td class="py-2 px-2 text-right mono">${p.bt}u</td>
+                    <td class="py-2 px-2 text-right mono">${p.pri}</td>
+                    <td class="py-2 pl-2 text-right mono">≤ ${p.sla}u</td>
+                  </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">${impactCards}</div>`;
+    }
+
+    function renderQuantumLab() {
+      if (!state.processes.length) return;
+      const qs = Array.from({ length: 10 }, (_, i) => i + 1);
+      const sweep = qs.map(q => {
+        const r = simRR(state.processes, q, state.cs);
+        return { q, wt: +r.avgWT.toFixed(2), rt: +r.avgRT.toFixed(2), ctx: r.ctx };
+      });
+      const bestQ = [...sweep].sort((a, b) => a.wt - b.wt || a.ctx - b.ctx)[0];
+      document.getElementById('optimalQuantumBadge').textContent = `Optimal q = ${bestQ.q} (Avg WT ${bestQ.wt}u, ${bestQ.ctx} ctx sw)`;
+
+      const { tick, grid } = chartColors();
+
+      destroyChart('qSweep');
+      state.charts.qSweep = new Chart(document.getElementById('quantumSweepChart').getContext('2d'), {
+        type: 'line',
+        data: {
+          labels: qs.map(q => `q=${q}`),
+          datasets: [
+            { label: 'Avg Waiting Time', data: sweep.map(d => d.wt), borderColor: '#2c5282', backgroundColor: '#2c5282', tension: 0.25, yAxisID: 'y' },
+            { label: 'Avg Response Time', data: sweep.map(d => d.rt), borderColor: '#2f855a', backgroundColor: '#2f855a', tension: 0.25, yAxisID: 'y' },
+            { label: 'Context Switches', data: sweep.map(d => d.ctx), borderColor: '#9b2c2c', backgroundColor: '#9b2c2c', borderDash: [4, 3], tension: 0.25, yAxisID: 'y1' },
+          ]
+        },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: tick, font: { size: 11 } } } },
+          scales: {
+            x: { ticks: { color: tick }, grid: { color: grid } },
+            y: { beginAtZero: true, position: 'left', ticks: { color: tick }, grid: { color: grid } },
+            y1: { beginAtZero: true, position: 'right', ticks: { color: '#9b2c2c', precision: 0 }, grid: { drawOnChartArea: false } }
+          }
+        }
+      });
+
+      const keys = ['fcfs', 'sjf', 'rr', 'priority'];
+      destroyChart('aTimes');
+      state.charts.aTimes = new Chart(document.getElementById('analyticsTimesChart').getContext('2d'), {
+        type: 'bar',
+        data: {
+          labels: keys.map(k => ALGO_INFO[k].name),
+          datasets: [
+            { label: 'Avg WT', data: keys.map(k => +state.results[k].avgWT.toFixed(2)), backgroundColor: '#2c5282', borderRadius: 2 },
+            { label: 'Avg TAT', data: keys.map(k => +state.results[k].avgTAT.toFixed(2)), backgroundColor: '#2f855a', borderRadius: 2 },
+            { label: 'Avg RT', data: keys.map(k => +state.results[k].avgRT.toFixed(2)), backgroundColor: '#b7791f', borderRadius: 2 },
+          ]
+        },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: tick, font: { size: 11 } } } },
+          scales: { x: { ticks: { color: tick }, grid: { display: false } }, y: { beginAtZero: true, ticks: { color: tick }, grid: { color: grid } } }
+        }
+      });
+
+      destroyChart('aUtil');
+      state.charts.aUtil = new Chart(document.getElementById('analyticsUtilChart').getContext('2d'), {
+        type: 'bar',
+        data: {
+          labels: keys.map(k => ALGO_INFO[k].name),
+          datasets: [
+            { label: 'CPU Util %', data: keys.map(k => +state.results[k].cpuUtil.toFixed(1)), backgroundColor: '#285e61', borderRadius: 2, yAxisID: 'y' },
+            { label: 'Context Switches', data: keys.map(k => state.results[k].ctx), backgroundColor: '#9b2c2c', borderRadius: 2, yAxisID: 'y1' },
+          ]
+        },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: tick, font: { size: 11 } } } },
+          scales: {
+            x: { ticks: { color: tick }, grid: { display: false } },
+            y: { beginAtZero: true, max: 100, position: 'left', ticks: { color: tick, callback: v => v + '%' }, grid: { color: grid } },
+            y1: { beginAtZero: true, position: 'right', ticks: { color: '#9b2c2c', precision: 0 }, grid: { drawOnChartArea: false } }
+          }
+        }
+      });
+    }
+
+    function renderHistory() {
+      document.getElementById('historyBadge').textContent = String(state.history.length);
+      const list = document.getElementById('historyList');
+      if (!state.history.length) {
+        list.innerHTML = `<div class="panel rounded-md p-8 text-center text-xs subtle">No saved runs yet. Click <strong>Save Run</strong> in the top bar to bookmark a benchmark configuration.</div>`;
+        return;
+      }
+      list.innerHTML = state.history.map(run => `
+        <div class="panel rounded-md p-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div class="text-xs font-semibold">${run.label}</div>
+            <div class="text-[11px] subtle mono mt-0.5">${new Date(run.savedAt).toLocaleString()} · ${run.processes.length} procs · q=${run.config.quantum}, cs=${run.config.cs}, aging=${run.config.aging}</div>
+            <div class="flex flex-wrap gap-3 mono text-[11px] mt-2">
+              <span>FCFS WT: <strong>${run.summary.fcfs.avgWT}</strong></span>
+              <span>SJF WT: <strong>${run.summary.sjf.avgWT}</strong></span>
+              <span>RR WT: <strong>${run.summary.rr.avgWT}</strong></span>
+              <span>Pri WT: <strong>${run.summary.priority.avgWT}</strong></span>
+            </div>
+          </div>
+          <div class="flex gap-2">
+            <button data-load-run="${run.id}" class="btn-ghost px-2.5 py-1.5 rounded text-xs font-medium">Load</button>
+            <button data-del-run="${run.id}" class="btn-ghost px-2.5 py-1.5 rounded text-xs font-medium" style="color:var(--danger)">Delete</button>
+          </div>
+        </div>`).join('');
+    }
+
+    function render() {
+      document.querySelectorAll('.view-section').forEach(s => s.classList.add('hidden'));
+      document.getElementById(`view-${state.view}`).classList.remove('hidden');
+      document.querySelectorAll('#sidebarNav button').forEach(b => b.classList.toggle('active', b.dataset.view === state.view));
+      document.getElementById('pageTitle').textContent = VIEW_TITLES[state.view][0];
+      document.getElementById('pageSubtitle').textContent = VIEW_TITLES[state.view][1];
+      document.getElementById('historyBadge').textContent = String(state.history.length);
+
+      if (state.view === 'overview') renderOverview();
+      if (state.view === 'studio') renderStudio();
+      if (state.view === 'sandbox') renderSandbox();
+      if (state.view === 'quantum') renderQuantumLab();
+      if (state.view === 'history') renderHistory();
+      lucide.createIcons();
+    }
+
+    // ==============================
+    // Animation Loop
+    // ==============================
+    function stopAnim() {
+      state.isPlaying = false;
+      if (state.rafId) cancelAnimationFrame(state.rafId);
+      state.rafId = null; state.lastTs = null;
+      document.getElementById('playPauseBtn').innerHTML = `<i data-lucide="play" class="w-3.5 h-3.5"></i> Play`;
+      lucide.createIcons();
+    }
+
+    function frame(ts) {
+      if (!state.isPlaying) return;
+      if (state.lastTs === null) state.lastTs = ts;
+      const dt = (ts - state.lastTs) / 1000;
+      state.lastTs = ts;
+      state.currentTime += dt * state.speed * 2.2;
+      if (state.currentTime >= state.maxTime) {
+        state.currentTime = state.maxTime;
+        document.getElementById('tLabel').textContent = state.currentTime.toFixed(1);
+        document.getElementById('scrubber').value = String(state.currentTime);
+        renderStudioTimelines();
+        stopAnim();
+        return;
+      }
+      document.getElementById('tLabel').textContent = state.currentTime.toFixed(1);
+      document.getElementById('scrubber').value = String(state.currentTime);
+      renderStudioTimelines();
+      state.rafId = requestAnimationFrame(frame);
+    }
+
+    function togglePlay() {
+      if (!state.maxTime) return;
+      if (state.isPlaying) { stopAnim(); return; }
+      if (state.currentTime >= state.maxTime) state.currentTime = 0;
+      state.isPlaying = true; state.lastTs = null;
+      document.getElementById('playPauseBtn').innerHTML = `<i data-lucide="pause" class="w-3.5 h-3.5"></i> Pause`;
+      lucide.createIcons();
+      state.rafId = requestAnimationFrame(frame);
+    }
+
+    function loadPreset(key, overrideAging = null) {
+      const p = PRESETS[key];
+      if (!p) return;
+      stopAnim();
+      state.quantum = p.quantum;
+      state.cs = p.cs;
+      state.aging = overrideAging !== null ? overrideAging : p.aging;
+      state.highlightedPid = null;
+      state.processes = p.processes.map((x, i) => ({ ...x, color: PALETTE[i % PALETTE.length] }));
+      syncControlLabels();
+      document.getElementById('presetSelect').value = key;
+      recompute(true);
+    }
+
+    function syncControlLabels() {
+      document.getElementById('quantumInput').value = String(state.quantum);
+      document.getElementById('quantumVal').textContent = `q = ${state.quantum}`;
+      document.getElementById('csInput').value = String(state.cs);
+      document.getElementById('csVal').textContent = `${state.cs}u`;
+      document.getElementById('agingInput').value = String(state.aging);
+      document.getElementById('agingVal').textContent = state.aging > 0 ? `Every ${state.aging}u` : 'Off';
+      document.getElementById('sjfModeLabel').textContent = state.sjfPreemptive ? 'Preemptive (SRTF)' : 'Non-Preemptive';
+      document.getElementById('priModeLabel').textContent = state.priorityPreemptive ? 'Preemptive' : 'Non-Preemptive';
+      document.getElementById('priOrderLabel').textContent = state.priorityOrder === 'lower' ? 'Lower # = Higher' : 'Higher # = Higher';
+    }
+
+    function saveLocalHistory() {
+      try { localStorage.setItem('kernelscope_runs', JSON.stringify(state.history.slice(0, 40))); } catch {}
+    }
+
+    function loadLocalHistory() {
+      try {
+        const raw = localStorage.getItem('kernelscope_runs');
+        if (raw) state.history = JSON.parse(raw);
+      } catch {}
+    }
+
+    // ==============================
+    // Events
+    // ==============================
+    document.addEventListener('DOMContentLoaded', () => {
+      try { if (localStorage.getItem('kernelscope_theme') === 'dark') document.documentElement.classList.add('dark'); } catch {}
+      loadLocalHistory();
+
+      const toggleTheme = () => {
+        document.documentElement.classList.toggle('dark');
+        try { localStorage.setItem('kernelscope_theme', document.documentElement.classList.contains('dark') ? 'dark' : 'light'); } catch {}
+        render();
+      };
+      document.getElementById('themeToggle').addEventListener('click', toggleTheme);
+      document.getElementById('themeToggleDesktop').addEventListener('click', toggleTheme);
+
+      document.getElementById('sidebarNav').addEventListener('click', e => {
+        const btn = e.target.closest('button[data-view]');
+        if (!btn) return;
+        state.view = btn.dataset.view;
+        render();
+      });
+
+      document.addEventListener('click', e => {
+        const goto = e.target.closest('[data-goto]');
+        if (goto) { state.view = goto.dataset.goto; render(); return; }
+        const qp = e.target.closest('[data-quick-preset]');
+        if (qp) { loadPreset(qp.dataset.quickPreset); state.view = 'studio'; render(); return; }
+        const qa = e.target.closest('[data-quick-aging]');
+        if (qa) { loadPreset('starvation', 3); state.view = 'studio'; render(); toast('Aging set to every 3 units'); return; }
+        const insp = e.target.closest('button[data-insp]');
+        if (insp) { state.inspAlgo = insp.dataset.insp; renderStudioTimelines(); return; }
+        const dom = e.target.closest('button[data-domain]');
+        if (dom) { state.activeDomain = dom.dataset.domain; renderSandbox(); return; }
+        const bar = e.target.closest('.gantt-bar[data-pid]');
+        if (bar) {
+          const pid = bar.dataset.pid;
+          state.highlightedPid = state.highlightedPid === pid ? null : pid;
+          if (state.view === 'studio') renderStudio();
+          return;
+        }
+        const loadRun = e.target.closest('button[data-load-run]');
+        if (loadRun) {
+          const run = state.history.find(r => r.id === loadRun.dataset.loadRun);
+          if (!run) return;
+          Object.assign(state, run.config);
+          state.processes = run.processes.map((p, i) => ({ ...p, color: p.color || PALETTE[i % PALETTE.length] }));
+          syncControlLabels();
+          state.view = 'studio';
+          recompute(true);
+          toast(`Loaded "${run.label}"`);
+          return;
+        }
+        const delRun = e.target.closest('button[data-del-run]');
+        if (delRun) {
+          state.history = state.history.filter(r => r.id !== delRun.dataset.delRun);
+          saveLocalHistory();
+          renderHistory();
+          return;
+        }
+      });
+
+      document.getElementById('loadDomainIntoStudio').addEventListener('click', () => {
+        const d = DOMAINS[state.activeDomain];
+        state.quantum = d.quantum;
+        state.processes = d.processes.map((p, i) => ({ ...p, color: PALETTE[i % PALETTE.length] }));
+        syncControlLabels();
+        state.view = 'studio';
+        recompute(true);
+        toast(`Loaded ${d.title} into Gantt Studio`);
+      });
+
+      document.getElementById('presetSelect').addEventListener('change', e => loadPreset(e.target.value));
+      document.getElementById('quantumInput').addEventListener('input', e => { state.quantum = +e.target.value; syncControlLabels(); recompute(true); });
+      document.getElementById('csInput').addEventListener('input', e => { state.cs = +e.target.value; syncControlLabels(); recompute(true); });
+      document.getElementById('agingInput').addEventListener('input', e => { state.aging = +e.target.value; syncControlLabels(); recompute(true); });
+      document.getElementById('toggleSjfMode').addEventListener('click', () => { state.sjfPreemptive = !state.sjfPreemptive; syncControlLabels(); recompute(true); });
+      document.getElementById('togglePriMode').addEventListener('click', () => { state.priorityPreemptive = !state.priorityPreemptive; syncControlLabels(); recompute(true); });
+      document.getElementById('togglePriOrder').addEventListener('click', () => { state.priorityOrder = state.priorityOrder === 'lower' ? 'higher' : 'lower'; syncControlLabels(); recompute(true); });
+      document.getElementById('clearHighlightBtn').addEventListener('click', () => { state.highlightedPid = null; renderStudio(); });
+
+      document.getElementById('addProcForm').addEventListener('submit', e => {
+        e.preventDefault();
+        const pid = (document.getElementById('inPid').value || nextPid()).trim().toUpperCase();
+        if (state.processes.some(p => p.id.toUpperCase() === pid)) { toast(`PID ${pid} already exists`); return; }
+        state.processes.push({
+          id: pid,
+          label: pid,
+          at: Math.max(0, parseInt(document.getElementById('inAt').value, 10) || 0),
+          bt: Math.max(1, parseInt(document.getElementById('inBt').value, 10) || 1),
+          pri: Math.max(1, parseInt(document.getElementById('inPri').value, 10) || 1),
+          color: PALETTE[state.processes.length % PALETTE.length],
+        });
+        recompute(true);
+      });
+
+      document.getElementById('procTableBody').addEventListener('change', e => {
+        const inp = e.target.closest('input[data-edit]');
+        if (!inp) return;
+        const i = +inp.dataset.edit, f = inp.dataset.f, v = parseInt(inp.value, 10);
+        if (isNaN(v)) return;
+        if (f === 'at') state.processes[i].at = Math.max(0, Math.min(60, v));
+        if (f === 'bt') state.processes[i].bt = Math.max(1, Math.min(30, v));
+        if (f === 'pri') state.processes[i].pri = Math.max(1, Math.min(20, v));
+        recompute(true);
+      });
+
+      document.getElementById('procTableBody').addEventListener('click', e => {
+        const del = e.target.closest('button[data-del]');
+        if (del) { state.processes.splice(+del.dataset.del, 1); recompute(true); return; }
+        const hl = e.target.closest('button[data-hl]');
+        if (hl) { state.highlightedPid = state.highlightedPid === hl.dataset.hl ? null : hl.dataset.hl; renderStudio(); }
+      });
+
+      document.getElementById('randomBtn').addEventListener('click', () => {
+        const n = 4 + Math.floor(Math.random() * 4);
+        state.processes = Array.from({ length: n }, (_, i) => ({
+          id: `P${i + 1}`, label: `Task ${i + 1}`, at: i === 0 ? 0 : Math.floor(Math.random() * 7),
+          bt: 1 + Math.floor(Math.random() * 9), pri: 1 + Math.floor(Math.random() * 5),
+          color: PALETTE[i % PALETTE.length],
+        }));
+        recompute(true);
+      });
+      document.getElementById('clearProcsBtn').addEventListener('click', () => { stopAnim(); state.processes = []; recompute(true); });
+
+      document.getElementById('playPauseBtn').addEventListener('click', togglePlay);
+      document.getElementById('stepBackBtn').addEventListener('click', () => { stopAnim(); state.currentTime = Math.max(0, Math.floor(state.currentTime) - 1); document.getElementById('tLabel').textContent = state.currentTime.toFixed(1); document.getElementById('scrubber').value = String(state.currentTime); renderStudioTimelines(); });
+      document.getElementById('stepFwdBtn').addEventListener('click', () => { stopAnim(); state.currentTime = Math.min(state.maxTime, Math.floor(state.currentTime) + 1); document.getElementById('tLabel').textContent = state.currentTime.toFixed(1); document.getElementById('scrubber').value = String(state.currentTime); renderStudioTimelines(); });
+      document.getElementById('resetTimeBtn').addEventListener('click', () => { stopAnim(); state.currentTime = 0; document.getElementById('tLabel').textContent = '0.0'; document.getElementById('scrubber').value = '0'; renderStudioTimelines(); });
+      document.getElementById('jumpEndBtn').addEventListener('click', () => { stopAnim(); state.currentTime = state.maxTime; document.getElementById('tLabel').textContent = state.currentTime.toFixed(1); document.getElementById('scrubber').value = String(state.currentTime); renderStudioTimelines(); });
+      document.getElementById('scrubber').addEventListener('input', e => { stopAnim(); state.currentTime = +e.target.value; document.getElementById('tLabel').textContent = state.currentTime.toFixed(1); renderStudioTimelines(); });
+      document.getElementById('speedSel').addEventListener('change', e => { state.speed = +e.target.value; });
+
+      // Tooltip
+      const tip = document.getElementById('tooltip');
+      document.addEventListener('mousemove', e => {
+        const b = e.target.closest('.gantt-bar[data-tip-pid]');
+        if (!b) { tip.classList.add('hidden'); return; }
+        tip.innerHTML = `<div class="font-semibold">${b.dataset.tipPid}</div><div class="mono subtle">${b.dataset.tipS} → ${b.dataset.tipE} (${+b.dataset.tipE - +b.dataset.tipS}u)</div><div class="text-[10px] subtle">${b.dataset.tipA}</div>`;
+        tip.style.left = `${Math.min(window.innerWidth - 150, e.clientX + 12)}px`;
+        tip.style.top = `${Math.max(8, e.clientY - 52)}px`;
+        tip.classList.remove('hidden');
+      });
+
+      // Save Run Modal
+      const modal = document.getElementById('saveModal');
+      const closeModal = () => { modal.classList.add('hidden'); modal.classList.remove('flex'); };
+      document.getElementById('openSaveBtn').addEventListener('click', () => { modal.classList.remove('hidden'); modal.classList.add('flex'); document.getElementById('saveRunLabel').focus(); });
+      document.getElementById('closeSaveModal').addEventListener('click', closeModal);
+      document.getElementById('cancelSaveModal').addEventListener('click', closeModal);
+      document.getElementById('saveRunForm').addEventListener('submit', e => {
+        e.preventDefault();
+        const label = document.getElementById('saveRunLabel').value.trim() || 'Saved Run';
+        const run = {
+          id: Date.now().toString(36),
+          label,
+          savedAt: new Date().toISOString(),
+          config: { quantum: state.quantum, cs: state.cs, aging: state.aging, sjfPreemptive: state.sjfPreemptive, priorityPreemptive: state.priorityPreemptive, priorityOrder: state.priorityOrder },
+          processes: JSON.parse(JSON.stringify(state.processes)),
+          summary: Object.fromEntries(Object.entries(state.results).map(([k, r]) => [k, { avgWT: r.avgWT.toFixed(2), avgTAT: r.avgTAT.toFixed(2), avgRT: r.avgRT.toFixed(2), cpuUtil: r.cpuUtil.toFixed(1) }]))
+        };
+        state.history.unshift(run);
+        saveLocalHistory();
+        document.getElementById('saveRunLabel').value = '';
+        closeModal();
+        render();
+        toast(`Saved "${label}"`);
+      });
+
+      document.getElementById('clearHistoryBtn').addEventListener('click', () => {
+        state.history = []; saveLocalHistory(); renderHistory(); toast('History cleared');
+      });
+
+      // CSV & JSON export
+      document.getElementById('exportCsvBtn').addEventListener('click', () => {
+        const rows = [['Algorithm', 'AvgWT', 'AvgTAT', 'AvgRT', 'CPUUtil%', 'Throughput', 'ContextSwitches']];
+        for (const r of Object.values(state.results)) {
+          rows.push([`"${r.name}"`, r.avgWT.toFixed(2), r.avgTAT.toFixed(2), r.avgRT.toFixed(2), r.cpuUtil.toFixed(2), r.throughput.toFixed(4), r.ctx]);
+        }
+        const blob = new Blob([rows.map(r => r.join(',')).join('\n')], { type: 'text/csv' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a'); a.href = url; a.download = 'kernelscope-benchmark.csv'; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+        toast('Exported CSV scorecard');
+      });
+
+      document.getElementById('exportJsonBtn').addEventListener('click', () => {
+        const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), runs: state.history }, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a'); a.href = url; a.download = 'kernelscope-history.json'; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+        toast('Exported JSON run history');
+      });
+
+      loadPreset('balanced');
+    });
+  </script>
+</body>
+</html>
